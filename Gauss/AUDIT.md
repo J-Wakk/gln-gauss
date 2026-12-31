@@ -242,3 +242,59 @@ no axioms, was rejected by both tools (exit 1, "declaration type mismatch").
 7. **What a mathematician should look at first:** `GaussianModel/Foundations/Assembly/RiemannHypothesis.lean` (`Join.weilBound`)
    and the instances it combines, then `GaussianModel/Foundations/Hecke/Main.lean`, which turns `WeilBound` into `hecke`.
 8. **Trusted and not checked here:** the Lean 4.34.1 binaries installed by elan, the operating system and the hardware.
+
+---
+
+## Addendum: nanoda replay (added after the audit, by the orchestrator, not by the independent auditor)
+
+Run on 2026-12-31 in the clean clone, on the build audited above (commit `627b5a240`). It closes the gap noted
+under item 5: nanoda is written in Rust and reads a text export, so it shares neither Lean's runtime nor its
+`.olean` reader with the two earlier checkers.
+
+Tools:
+
+- Exporter: leanprover/lean4export at tag `v4.34.0` (`076e8e5`), toolchain file changed to 4.34.1; export format 3.1.0.
+- Checker: ammkrn/nanoda_lib at `7aa17cf6d5aca6a298db935f5a317076db2d1e25` (v0.4.33), built with
+  `cargo build --release --locked`, Rust 1.101.0 (`x86_64-pc-windows-gnu`).
+
+```
+$ lake env …/lean4export.exe Gauss.Main -- Gauss.infinite_full_reptend_primes > gauss-export.ndjson
+real 3m41s; 1,452,303,432 bytes; 26,626,525 lines; 97,998 theorems; 3 axioms
+sha256 c6c00d4dfc78f19fa1abc340dc20e63f3edcb45b725d9a5f2ae30146f47b5030
+```
+
+Configuration (`nanoda-gauss.json`): `permitted_axioms` = `propext`, `Classical.choice`, `Quot.sound`;
+`unpermitted_axiom_hard_error: true`; Nat and String extensions on; 16 workers; 1 GB stack per worker.
+
+```
+$ nanoda_bin.exe nanoda-gauss.json
+theorem Gauss.infinite_full_reptend_primes :
+  Set.Infinite
+    (Set.ofPred
+      (fun (p : Nat) =>
+      And (Nat.Prime p) (Eq (orderOf (OfNat.ofNat 10)) (HSub.hSub p (OfNat.ofNat 1))))) :=
+  _
+
+axiom propext {a b : Sort 0} : Iff a b → Eq a b
+axiom Classical.choice.{u} {α : Sort u} : Nonempty α → α
+axiom Quot.sound.{u} {α : Sort u} {r : α → α → Sort 0} {a b : α} :
+  r a b → Eq (Quot.mk r a) (Quot.mk r b)
+
+Checked 125256 declarations with no errors
+real 0m28.7s
+exit 0
+```
+
+The declaration count equals the 125,256 constants found by the environment walk (item 3) and by lean4lean (item 5).
+
+Controls, same binary:
+
+- Positive: `Nat.add_comm` exported from `Init`: "Checked 52 declarations with no typechecker errors", exit 0.
+- Negative: the auditor's `BadCtl` module (a bogus `False` inserted with `debug.skipKernelTC`) exported and checked,
+  single-threaded and with the 16-worker configuration: rejected both times
+  (`assertion failed: self.def_eq(u, v)`, exit 101).
+
+Limits: the export is produced by a Lean program, so nanoda checks what the exporter wrote; the printed statement and
+the matching counts are the evidence that it wrote the right thing. nanoda's pretty-printer hides implicit arguments,
+so the printed statement does not show `ZMod p`; item 1 is the check of the statement itself. Logs and the export are in
+`gln-audit-clean/.lake/audit/` (`nanoda-gauss.log`, `nanoda-gauss.json`, `gauss-export.ndjson`, `nanoda-ctl/`).
